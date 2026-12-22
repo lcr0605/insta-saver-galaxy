@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="인스타 저장"
+            android:textColor="#0F1419"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/loginState"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:textColor="#0F1419"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/loginBtn"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/btn_primary"
+            android:stateListAnimator="@null"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:lineSpacingExtra="4dp"
+            android:text="사용법\n\n1. 위 버튼으로 인스타그램에 한 번 로그인합니다. (비밀번호는 저장하지 않고 로그인 쿠키만 이 폰에 보관)\n2. 인스타 앱에서 게시물·릴스·스토리의 공유(종이비행기) → ‘링크 복사’ 대신 ‘공유’ → ‘인스타 저장’을 선택합니다.\n3. 영상은 바로 최고화질로 다운로드됩니다.\n4. 사진(여러 장 포함)은 목록에서 고른 뒤 ‘다운로드’를 누르면 저장됩니다.\n\n저장 위치: 사진 → Pictures/InstaSaver, 영상 → Movies/InstaSaver\n갤러리 날짜는 다운로드한 시점으로 저장됩니다."
+            android:textColor="#536471"
+            android:textSize="15sp" />
+
+        <EditText
+            android:id="@+id/urlInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:hint="또는 게시물 링크 붙여넣기"
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <Button
+            android:id="@+id/goBtn"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/btn_primary"
+            android:stateListAnimator="@null"
+            android:text="불러오기"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+    </LinearLayout>
+</ScrollView>
