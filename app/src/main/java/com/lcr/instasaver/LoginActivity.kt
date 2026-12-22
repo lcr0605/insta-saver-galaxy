@@ -33,6 +33,7 @@ class LoginActivity : Activity() {
         if (done || !Session.isLoggedIn()) return
         done = true
         CookieManager.getInstance().flush()
+        Session.init(this); Session.backup()
         Toast.makeText(this, "로그인 완료", Toast.LENGTH_SHORT).show()
         setResult(RESULT_OK)
         finish()

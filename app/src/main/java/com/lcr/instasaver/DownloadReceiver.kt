@@ -58,70 +58,18 @@ class DownloadReceiver : BroadcastReceiver() {
 
         when (job.kind) {
             'S' -> {
-                publish(ctx, file, job.name, job.mime, job.isVideo)
+                Gallery.publish(ctx, file, job.name, job.mime, job.isVideo)
                 dm.remove(id); file.delete(); Jobs.clear(ctx, id)
             }
             'V', 'A' -> {
                 Jobs.markDone(ctx, id, file.path)
                 val partnerPath = if (job.partner < 0) "" else Jobs.donePath(ctx, job.partner) ?: return // 짝 기다림
-                val video = if (job.kind == 'V') file else File(partnerPath)
-                val audio = if (job.kind == 'A') file else partnerPath.takeIf { it.isNotEmpty() }?.let { File(it) }
-                val out = File(ctx.getExternalFilesDir("parts"), job.name)
-                Muxer.mux(video, audio, out)
-                Log.i(TAG, "muxed ${out.name} (${out.length()} bytes)")
-                publish(ctx, out, job.name, "video/mp4", true)
-                out.delete(); video.delete(); audio?.delete()
-                dm.remove(id); if (job.partner >= 0) dm.remove(job.partner)
-                Jobs.clear(ctx, id, job.partner)
+                val video = if (job.kind == 'V') file.path else partnerPath
+                val audio = if (job.kind == 'A') file.path else partnerPath
+                // 합치기/변환은 시간이 걸릴 수 있어서 백그라운드 작업(JobService, 알림 없음)으로
+                MediaJob.schedule(ctx, video, audio, job.name, id, job.partner)
             }
         }
-    }
-
-    private fun publish(ctx: Context, file: File, name: String, mime: String, isVideo: Boolean) {
-        val now = System.currentTimeMillis()
-        if (isVideo) RandomAccessFile(file, "rw").use { raf ->
-            Log.i(TAG, "mp4 time patched in ${Mp4Time.patch(raf.channel, raf.channel, now / 1000)} boxes")
-        }
-        val uri = if (Build.VERSION.SDK_INT >= 29) insertQ(ctx, file, name, mime, isVideo, now) else copyLegacy(ctx, file, name, mime, isVideo)
-        Log.i(TAG, "published $name -> $uri")
-    }
-
-    private fun insertQ(ctx: Context, file: File, name: String, mime: String, isVideo: Boolean, now: Long): Uri? {
-        val cr = ctx.contentResolver
-        val collection = if (isVideo) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                         else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val dir = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-        val cv = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/${Downloader.FOLDER}")
-            put(MediaStore.MediaColumns.DATE_TAKEN, now)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = cr.insert(collection, cv) ?: return null
-        try {
-            cr.openOutputStream(uri, "w")!!.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } }
-            cr.update(uri, ContentValues().apply {
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
-                put(MediaStore.MediaColumns.DATE_TAKEN, now)
-            }, null, null)
-        } catch (e: Exception) {
-            cr.delete(uri, null, null); throw e
-        }
-        return uri
-    }
-
-    @Suppress("DEPRECATION")
-    private fun copyLegacy(ctx: Context, file: File, name: String, mime: String, isVideo: Boolean): String {
-        val dir = File(Environment.getExternalStoragePublicDirectory(
-            if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES), Downloader.FOLDER)
-        dir.mkdirs()
-        var dst = File(dir, name)
-        var i = 1
-        while (dst.exists()) dst = File(dir, "${name.substringBeforeLast('.')}($i).${name.substringAfterLast('.')}").also { i++ }
-        file.copyTo(dst)
-        MediaScannerConnection.scanFile(ctx, arrayOf(dst.path), arrayOf(mime), null)
-        return dst.path
     }
 
     private fun toast(ctx: Context, msg: String) =

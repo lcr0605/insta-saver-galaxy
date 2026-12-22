@@ -20,7 +20,7 @@ object Downloader {
             val ext = InstaApi.extOf(item.url, isVideo)
             val base = if (multi) "${post.user}_${post.id}_${index + 1}" else "${post.user}_${post.id}"
             val name = "$base.$ext"
-            val dash = item.dash
+            val dash = item.dash?.let { d -> if (preferDash(ctx, item, d)) d else null }
             if (isVideo && dash != null) {
                 // 고화질: 영상 / 소리 따로 받아서 합침
                 val v = dm.enqueue(req(ctx, dash.videoUrl, "parts", "$base.video.mp4", "video/mp4"))
@@ -36,6 +36,17 @@ object Downloader {
                 Jobs.putSingle(ctx, id, name, isVideo, mime)
             }
         }
+    }
+
+    /** DASH 가 해상도가 더 높으면 무조건, 같으면 (영상+소리) 크기가 일반 mp4 보다 클 때만 */
+    private fun preferDash(ctx: Context, item: MediaItem, d: Dash): Boolean {
+        if (d.width.toLong() * d.height > item.width.toLong() * item.height) return true
+        val prog = InstaApi.contentLength(ctx, item.url)
+        val dv = InstaApi.contentLength(ctx, d.videoUrl)
+        val da = d.audioUrl?.let { InstaApi.contentLength(ctx, it) } ?: 0
+        val use = prog > 0 && dv > 0 && dv + da > prog * 1.05
+        android.util.Log.i("InstaSaver", "same res: progressive=$prog dash=${dv}+$da → ${if (use) "DASH" else "progressive"}")
+        return use
     }
 
     private fun req(ctx: Context, url: String, dir: String, name: String, mime: String) =

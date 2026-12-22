@@ -45,6 +45,7 @@ class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_share)
+        Session.init(this)
         topBar = findViewById(R.id.topBar)
         title = findViewById(R.id.title)
         selectAll = findViewById(R.id.selectAll)

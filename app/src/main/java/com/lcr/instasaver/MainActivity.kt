@@ -13,6 +13,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        Session.init(this)
         val input = findViewById<EditText>(R.id.urlInput)
         findViewById<Button>(R.id.goBtn).setOnClickListener {
             val text = input.text.toString()
@@ -36,6 +37,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Session.init(this)
         refresh()
     }
 

@@ -44,6 +44,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- 고화질 영상 합치기 / AV1→H.264 변환 (알림 없는 백그라운드 작업) -->
+        <service
+            android:name=".MediaJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

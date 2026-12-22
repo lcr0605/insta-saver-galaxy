@@ -79,12 +79,36 @@ object InstaApi {
     }
 
     // ---------- 게시물 / 릴스 ----------
+    /**
+     * 인스타는 요청 방식(앱/웹)에 따라 주는 화질이 다르다 (웹은 720 제한인 경우가 많음).
+     * 앱 방식과 웹 방식 둘 다 받아서 미디어마다 더 높은 화질을 고른다.
+     */
     private fun fetchPost(ctx: Context, shortcode: String): Post {
         val mediaId = shortcodeToId(shortcode)
-        val root = getJson(ctx, "$BASE/api/v1/media/$mediaId/info/")
-        val item = root.optJSONArray("items")?.optJSONObject(0) ?: throw IOException("게시물을 찾지 못했어요")
-        val user = item.optJSONObject("user")?.optString("username").orEmpty().ifEmpty { "instagram" }
-        return Post(shortcode, user, itemMedia(item))
+        val url = "$BASE/api/v1/media/$mediaId/info/"
+        val results = mutableListOf<Post>()
+        var lastErr: Exception? = null
+        for (modes in listOf(listOf(Mode.IOS), listOf(Mode.APP), listOf(Mode.WEB, Mode.WEB_DESKTOP))) {
+            try {
+                val root = getJson(ctx, url, modes)
+                val item = root.optJSONArray("items")?.optJSONObject(0) ?: continue
+                val user = item.optJSONObject("user")?.optString("username").orEmpty().ifEmpty { "instagram" }
+                results += Post(shortcode, user, itemMedia(item))
+            } catch (e: Exception) { lastErr = e }
+        }
+        if (results.isEmpty()) throw lastErr ?: IOException("게시물을 찾지 못했어요")
+        return mergeBest(results)
+    }
+
+    /** 같은 게시물의 여러 응답 → 미디어별로 해상도 높은 쪽 (같으면 먼저 온 앱 방식) */
+    private fun mergeBest(posts: List<Post>): Post {
+        val base = posts.maxByOrNull { it.media.size }!!
+        val media = base.media.indices.map { i ->
+            posts.mapNotNull { it.media.getOrNull(i) }.filter { it.type == base.media[i].type }
+                .maxWithOrNull(compareBy { it.bestWidth.toLong() * it.bestHeight }) ?: base.media[i]
+        }
+        media.forEachIndexed { i, m -> android.util.Log.i("InstaSaver", "item $i: ${m.type} ${m.bestWidth}x${m.bestHeight}${if (m.dash != null) " (DASH)" else ""}") }
+        return base.copy(media = media)
     }
 
     /** 게시물 1개(item) → 미디어 목록 (캐러셀이면 여러 개) */
@@ -102,10 +126,13 @@ object InstaApi {
         val thumb = thumbOf(candidates) ?: bestImg?.optString("url").orEmpty()
         val videos = m.optJSONArray("video_versions")
         if (m.optInt("media_type") == 2 || (videos != null && videos.length() > 0)) {
+            (0 until (videos?.length() ?: 0)).forEach { val o = videos!!.getJSONObject(it); android.util.Log.i("InstaSaver", "  mp4 ${o.optInt("width")}x${o.optInt("height")} type=${o.optInt("type")}") }
             val bestVid = maxBy(videos ?: JSONArray()) ?: return null
             val w = bestVid.optInt("width"); val h = bestVid.optInt("height")
             val dash = m.optString("video_dash_manifest").takeIf { it.isNotBlank() }?.let { parseDash(it) }
-            val useDash = dash != null && dash.width.toLong() * dash.height > w.toLong() * h
+            // DASH 해상도가 같거나 더 높으면 후보로 유지 → 같을 땐 다운로드 직전에 파일 크기(비트레이트)로 최종 결정
+            val useDash = dash != null && dash.width.toLong() * dash.height >= w.toLong() * h
+            android.util.Log.i("InstaSaver", "video: progressive ${w}x$h, dash=${dash?.let { "${it.width}x${it.height} audio=${it.audioUrl != null}" } ?: "none(manifest ${m.has("video_dash_manifest")})"} → ${if (useDash) "DASH 후보" else "progressive"}")
             return MediaItem(MediaItem.Type.VIDEO, bestVid.optString("url"), thumb, w, h, if (useDash) dash else null)
         }
         bestImg ?: return null
@@ -171,8 +198,11 @@ object InstaApi {
                 }
             }
         }
-        val muxable = videos.filter { it.codecs.startsWith("avc") || it.codecs.startsWith("hvc") || it.codecs.startsWith("hev") }
-        val v = (muxable.ifEmpty { videos }).maxWithOrNull(compareBy<Rep>({ it.w.toLong() * it.h }, { it.bw }))
+        videos.forEach { android.util.Log.i("InstaSaver", "  dash video ${it.w}x${it.h} ${it.bw / 1000}kbps ${it.codecs}") }
+        audios.forEach { android.util.Log.i("InstaSaver", "  dash audio ${it.bw / 1000}kbps ${it.codecs}") }
+        // 해상도 최우선 → 같으면 H.264/HEVC(변환 불필요) 우선 → 비트레이트. AV1 은 받은 뒤 H.264 로 변환됨
+        fun native(r: Rep) = r.codecs.startsWith("avc") || r.codecs.startsWith("hvc") || r.codecs.startsWith("hev")
+        val v = videos.maxWithOrNull(compareBy<Rep>({ it.w.toLong() * it.h }, { if (native(it)) 1 else 0 }, { it.bw }))
         val a = audios.maxByOrNull { it.bw }
         v?.let { Dash(it.url, a?.url, it.w, it.h) }
     } catch (_: Exception) { null }
@@ -223,32 +253,85 @@ object InstaApi {
         return n.toString()
     }
 
-    private fun open(ctx: Context, url: String): HttpURLConnection {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", Session.userAgent(ctx))
+    /** 요청 방식: 웹(모바일 UA) → 웹(PC UA) → 앱(i.instagram.com) 순서로 시도 */
+    private enum class Mode { WEB, WEB_DESKTOP, APP, IOS }
+
+    private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private const val APP_UA = "Instagram 361.0.0.46.88 Android (34/14; 600dpi; 1440x3088; samsung; SM-S908N; b0q; qcom; ko_KR; 674675155)"
+    private const val APP_ID_ANDROID = "567067343352427"
+    private const val IOS_UA = "Instagram 361.0.0.35.82 (iPhone16,2; iOS 18_2; ko_KR; ko; scale=3.00; 1290x2796; 674117118) AppleWebKit/420+"
+    private const val APP_ID_IOS = "124024574287414"
+
+    private fun open(ctx: Context, url: String, mode: Mode = Mode.WEB): HttpURLConnection {
+        val u = if (mode == Mode.APP || mode == Mode.IOS) url.replace("https://www.instagram.com/api/", "https://i.instagram.com/api/") else url
+        val c = URL(u).openConnection() as HttpURLConnection
         c.setRequestProperty("Cookie", Session.cookies())
-        c.setRequestProperty("X-IG-App-ID", WEB_APP_ID)
         c.setRequestProperty("X-CSRFToken", Session.csrf())
-        c.setRequestProperty("X-Requested-With", "XMLHttpRequest")
-        c.setRequestProperty("X-ASBD-ID", "129477")
-        c.setRequestProperty("Referer", "$BASE/")
-        c.setRequestProperty("Accept", "*/*")
         c.setRequestProperty("Accept-Language", "ko-KR,ko;q=0.9")
+        when (mode) {
+            Mode.WEB, Mode.WEB_DESKTOP -> {
+                c.setRequestProperty("User-Agent", if (mode == Mode.WEB) Session.userAgent(ctx) else DESKTOP_UA)
+                c.setRequestProperty("X-IG-App-ID", WEB_APP_ID)
+                c.setRequestProperty("X-Requested-With", "XMLHttpRequest")
+                c.setRequestProperty("X-ASBD-ID", "129477")
+                c.setRequestProperty("Referer", "$BASE/")
+                c.setRequestProperty("Origin", BASE)
+                c.setRequestProperty("Accept", "application/json, text/plain, */*")
+                c.setRequestProperty("Sec-Fetch-Site", "same-origin")
+                c.setRequestProperty("Sec-Fetch-Mode", "cors")
+                c.setRequestProperty("Sec-Fetch-Dest", "empty")
+            }
+            Mode.APP, Mode.IOS -> {
+                val (uuid, androidId) = Session.deviceIds()
+                c.setRequestProperty("User-Agent", if (mode == Mode.IOS) IOS_UA else APP_UA)
+                c.setRequestProperty("X-IG-App-ID", if (mode == Mode.IOS) APP_ID_IOS else APP_ID_ANDROID)
+                Session.appAuthorization()?.let { c.setRequestProperty("Authorization", it) }
+                c.setRequestProperty("IG-U-DS-USER-ID", Session.dsUserId())
+                c.setRequestProperty("IG-INTENDED-USER-ID", Session.dsUserId())
+                c.setRequestProperty("X-IG-Device-ID", uuid)
+                c.setRequestProperty("X-IG-Family-Device-ID", uuid)
+                c.setRequestProperty("X-IG-Android-ID", androidId)
+                c.setRequestProperty("X-IG-App-Locale", "ko_KR")
+                c.setRequestProperty("X-IG-Device-Locale", "ko_KR")
+                c.setRequestProperty("X-IG-Mapped-Locale", "ko_KR")
+                c.setRequestProperty("X-IG-Connection-Type", "WIFI")
+                c.setRequestProperty("X-IG-Capabilities", "3brTv10=")
+                c.setRequestProperty("X-IG-WWW-Claim", "0")
+                c.setRequestProperty("X-FB-HTTP-Engine", "Liger")
+                c.setRequestProperty("Accept", "*/*")
+            }
+        }
         c.connectTimeout = 10000; c.readTimeout = 20000
         return c
     }
 
-    private fun getJson(ctx: Context, url: String): JSONObject {
-        val c = open(ctx, url)
+    private fun getJson(ctx: Context, url: String, modes: List<Mode> = Mode.values().toList()): JSONObject {
+        var last: Exception = IOException("응답 없음")
+        var loginFails = 0
+        for (mode in modes) {
+            try {
+                return getJsonOnce(ctx, url, mode)
+            } catch (e: LoginRequiredException) {
+                loginFails++; last = e
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw if (loginFails == modes.size) LoginRequiredException() else last
+    }
+
+    private fun getJsonOnce(ctx: Context, url: String, mode: Mode): JSONObject {
+        val c = open(ctx, url, mode)
         c.instanceFollowRedirects = false
         try {
             val code = c.responseCode
-            if (code in 300..399 || code == 401) throw LoginRequiredException()
+            val loc = c.getHeaderField("Location").orEmpty()
+            Session.applySetCookies(c.headerFields["Set-Cookie"] ?: c.headerFields["set-cookie"])
             val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val json = try { JSONObject(body) } catch (_: Exception) {
-                if (body.contains("login", true)) throw LoginRequiredException()
-                throw IOException("HTTP $code")
-            }
+            android.util.Log.i("InstaSaver", "[$mode] ${url.substringBefore('?').substringAfter("/api/v1/")} -> $code ${if (loc.isNotEmpty()) "loc=$loc " else ""}${body.take(120).replace('\n', ' ')}")
+            if (code == 401 || loc.contains("accounts/login")) throw LoginRequiredException()
+            if (code in 300..399) throw IOException("HTTP $code")
+            val json = try { JSONObject(body) } catch (_: Exception) { throw IOException("JSON 아님 (HTTP $code)") }
             if (json.optBoolean("require_login") || json.optString("message") == "login_required") throw LoginRequiredException()
             if (code !in 200..299) throw IOException(json.optString("message").ifEmpty { "HTTP $code" })
             return json
@@ -277,6 +360,16 @@ object InstaApi {
             return c.inputStream.use { it.readBytes() }
         } finally { c.disconnect() }
     }
+
+    /** HEAD 로 파일 크기 (실패 -1) */
+    fun contentLength(ctx: Context, url: String): Long = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "HEAD"
+        c.setRequestProperty("User-Agent", Session.userAgent(ctx))
+        c.connectTimeout = 8000; c.readTimeout = 8000
+        val n = if (c.responseCode in 200..299) c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1 else -1
+        c.disconnect(); n
+    } catch (_: Exception) { -1 }
 
     /** URL 경로에서 확장자 (기본 jpg) */
     fun extOf(url: String, video: Boolean): String {
