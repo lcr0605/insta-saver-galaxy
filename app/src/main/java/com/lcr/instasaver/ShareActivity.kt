@@ -42,6 +42,7 @@ class ShareActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var progress: ProgressBar
     private lateinit var dlBox: View
+    private var resumed = false
     private lateinit var dlLabel: TextView
     private lateinit var dlPercent: TextView
     private lateinit var dlBar: ProgressBar
@@ -70,6 +71,9 @@ class ShareActivity : Activity() {
 
         handle(intent)
     }
+
+    override fun onResume() { super.onResume(); resumed = true }
+    override fun onPause() { resumed = false; super.onPause() }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -114,6 +118,7 @@ class ShareActivity : Activity() {
     @Deprecated("Activity API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_GALLERY) finish() // 자동으로 닫히기 전에 직접 뒤로가기 한 경우
         if (requestCode == REQ_LOGIN && Session.isLoggedIn()) pendingText?.let { load(it) }
     }
 
@@ -210,7 +215,7 @@ class ShareActivity : Activity() {
             val failed = items.filter { it.state == Progress.State.FAILED }
             if (failed.isEmpty()) {
                 showProgress("저장 완료", 100)
-                main.postDelayed({ finish() }, 500)
+                main.postDelayed({ peekGallery() }, 500)
             } else {
                 val head = if (items.size > 1) "${items.size}개 중 ${failed.size}개 실패\n" else ""
                 showMessage(head + failed.first().error.orEmpty())
@@ -222,6 +227,27 @@ class ShareActivity : Activity() {
         val converting = items.none { it.state == Progress.State.DOWNLOADING }
         showProgress(if (converting) "$what 변환 중" else "$what 다운로드 중", pct)
         main.postDelayed({ track(items, what) }, 200)
+    }
+
+    /**
+     * 갤러리 첫 화면을 잠깐 보여주고 원래 앱으로 돌아간다.
+     * 갤러리를 이 화면 위에 띄웠다가 finishActivity 로 닫으면 별도 권한 없이 돌아올 수 있음.
+     */
+    private fun peekGallery() {
+        if (isFinishing || isDestroyed) return
+        if (!resumed) { finish(); return } // 다른 화면을 보는 중이면 방해하지 않음
+        try {
+            // NEW_TASK 플래그가 붙으면 닫을 수 없으므로 실행 화면 이름만 가져와서 직접 연다
+            val home = packageManager.getLaunchIntentForPackage(GALLERY)?.component
+            if (home == null) { finish(); return }
+            startActivityForResult(Intent(Intent.ACTION_MAIN).setComponent(home), REQ_GALLERY)
+        } catch (e: Exception) {
+            android.util.Log.w("InstaSaver", "gallery open failed", e)
+            finish()
+            return
+        }
+        findViewById<View>(R.id.root).visibility = View.INVISIBLE // 돌아올 때 시트가 다시 보이지 않게
+        main.postDelayed({ finishActivity(REQ_GALLERY); finish() }, PEEK_MS)
     }
 
     private fun showProgress(label: String, pct: Int) {
@@ -292,7 +318,12 @@ class ShareActivity : Activity() {
         }
     }
 
-    companion object { private const val REQ_LOGIN = 1 }
+    companion object {
+        private const val REQ_LOGIN = 1
+        private const val REQ_GALLERY = 2
+        private const val GALLERY = "com.sec.android.gallery3d" // 삼성 갤러리
+        private const val PEEK_MS = 1500L
+    }
 
     override fun onDestroy() {
         super.onDestroy()
