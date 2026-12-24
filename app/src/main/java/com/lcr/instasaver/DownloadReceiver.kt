@@ -32,7 +32,7 @@ class DownloadReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         Thread {
             try { synchronized(LOCK) { handle(app, id) } }
-            catch (e: Exception) { Log.w(TAG, "failed", e); toast(app, "저장 실패: ${e.message}") }
+            catch (e: Exception) { Log.w(TAG, "failed", e); Progress.failed(id, "저장 실패: ${e.message}"); toast(app, "저장 실패: ${e.message}") }
             finally { pending.finish() }
         }.start()
     }
@@ -51,6 +51,7 @@ class DownloadReceiver : BroadcastReceiver() {
         if (!ok || local == null) {
             dm.remove(id); if (job.partner >= 0) dm.remove(job.partner)
             Jobs.clear(ctx, id, job.partner)
+            Progress.failed(id, "다운로드 실패: ${job.name}")
             toast(ctx, "다운로드 실패: ${job.name}")
             return
         }
@@ -60,6 +61,7 @@ class DownloadReceiver : BroadcastReceiver() {
             'S' -> {
                 Gallery.publish(ctx, file, job.name, job.mime, job.isVideo)
                 dm.remove(id); file.delete(); Jobs.clear(ctx, id)
+                Progress.done(id)
             }
             'V', 'A' -> {
                 Jobs.markDone(ctx, id, file.path)
@@ -67,6 +69,7 @@ class DownloadReceiver : BroadcastReceiver() {
                 val video = if (job.kind == 'V') file.path else partnerPath
                 val audio = if (job.kind == 'A') file.path else partnerPath
                 // 합치기/변환은 시간이 걸릴 수 있어서 백그라운드 작업(JobService, 알림 없음)으로
+                Progress.processing(id)
                 MediaJob.schedule(ctx, video, audio, job.name, id, job.partner)
             }
         }

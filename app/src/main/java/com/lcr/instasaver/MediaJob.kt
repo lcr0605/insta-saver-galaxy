@@ -16,7 +16,7 @@ import java.io.File
 
 /**
  * 고화질 영상 후처리 (알림 없는 백그라운드 작업):
- *  - AV1 이면 H.264 로 변환 (갤럭시 갤러리 재생용), 아니면 그대로 합치기
+ *  - AV1/VP9 이면 H.264 로 변환 (갤러리 재생·mp4 저장용), 아니면 그대로 합치기
  *  - 갤러리 등록 후 임시 파일 정리
  */
 class MediaJob : JobService() {
@@ -24,9 +24,10 @@ class MediaJob : JobService() {
         val x = params.extras
         Thread {
             var ok = false
-            try { run(x); ok = true }
+            try { run(x); ok = true; Progress.done(x.getLong("id1")) }
             catch (e: Exception) {
                 Log.w(TAG, "media job failed", e)
+                Progress.failed(x.getLong("id1"), "영상 처리 실패: ${e.message}")
                 Handler(Looper.getMainLooper()).post { Toast.makeText(applicationContext, "영상 처리 실패: ${e.message}", Toast.LENGTH_LONG).show() }
             }
             jobFinished(params, false)
@@ -43,7 +44,7 @@ class MediaJob : JobService() {
         val name = x.getString("name")!!
         val out = File(getExternalFilesDir("parts"), name)
         out.delete()
-        if (Transcoder.isAv1(video)) Transcoder.transcode(video, audio, out)
+        if (Transcoder.needsTranscode(video)) Transcoder.transcode(video, audio, out) { Progress.processed(x.getLong("id1"), it) }
         else Muxer.mux(video, audio, out)
         Log.i(TAG, "processed $name (${out.length()} bytes)")
         Gallery.publish(this, out, name, "video/mp4", true)

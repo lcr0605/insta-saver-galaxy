@@ -12,8 +12,9 @@ import android.os.Environment
 object Downloader {
     const val FOLDER = "InstaSaver"
 
-    fun enqueue(ctx: Context, post: Post, items: List<Pair<Int, MediaItem>>) {
+    fun enqueue(ctx: Context, post: Post, items: List<Pair<Int, MediaItem>>): List<Progress.Item> {
         val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val started = mutableListOf<Progress.Item>()
         val multi = post.media.size > 1
         for ((index, item) in items) {
             val isVideo = item.type == MediaItem.Type.VIDEO
@@ -26,6 +27,7 @@ object Downloader {
                 val v = dm.enqueue(req(ctx, dash.videoUrl, "parts", "$base.video.mp4", "video/mp4"))
                 val a = dash.audioUrl?.let { dm.enqueue(req(ctx, it, "parts", "$base.audio.mp4", "audio/mp4")) }
                 Jobs.putDash(ctx, v, a, name)
+                started += Progress.add(listOfNotNull(v, a), dash.converts)
             } else {
                 val dir = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
                 val mime = when {
@@ -34,8 +36,10 @@ object Downloader {
                 }
                 val id = dm.enqueue(req(ctx, item.url, dir, name, mime))
                 Jobs.putSingle(ctx, id, name, isVideo, mime)
+                started += Progress.add(listOf(id), false)
             }
         }
+        return started
     }
 
     /** DASH 가 해상도가 더 높으면 무조건, 같으면 (영상+소리) 크기가 일반 mp4 보다 클 때만 */

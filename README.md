@@ -19,8 +19,8 @@
   (인스타는 iOS 앱 요청에만 1440p를 주는 경우가 있음. 웹은 보통 720p 제한)
   - 일반 mp4(소리 포함)와 DASH(영상·소리 분리)를 비교 → 해상도 높은 쪽, 같으면 파일 크기 큰 쪽
   - DASH가 H.264/HEVC면 `MediaMuxer`로 재인코딩 없이 합침
-  - DASH가 **AV1**(720p 초과 화질은 보통 AV1뿐)이면 갤럭시 갤러리가 재생 못 해서
-    `Transcoder`가 AV1 → **H.264 High**(하드웨어 인코더, 원본 비트레이트의 2.5배·최소 12Mbps)로 변환, 소리는 원본 복사
+  - DASH가 **AV1/VP9**(720p 초과 화질은 보통 이 둘뿐)이면 갤러리 재생·mp4 합치기가 안 돼서
+    `Transcoder`가 **H.264 High**(하드웨어 인코더, 원본 비트레이트의 2.5배·최소 12Mbps)로 변환, 소리는 원본 복사
   - 합치기/변환은 `MediaJob`(JobService, 알림 없음)에서 실행
 
 ## 구조
@@ -32,7 +32,8 @@
 | `Downloader.kt` | DownloadManager(알림 없음, 앱 임시 폴더) + Jobs 기록 |
 | `DownloadReceiver.kt` | 완료 → (DASH면 합치기) → mp4 시각 수정 → MediaStore 등록 |
 | `MediaJob.kt` | 합치기·변환 백그라운드 작업 |
-| `Transcoder.kt` | AV1 → H.264 변환 (디코더→Surface→인코더) |
+| `Progress.kt` | 하단 시트에 띄우는 진행률 (변환이 있으면 다운로드 40% + 변환 60%) |
+| `Transcoder.kt` | AV1/VP9 → H.264 변환 (디코더→Surface→인코더) |
 | `Muxer.kt` / `Mp4Time.kt` / `Gallery.kt` | 영상+소리 합치기 / mp4 헤더 시각 덮어쓰기 / 갤러리 등록 |
 
 ## 빌드

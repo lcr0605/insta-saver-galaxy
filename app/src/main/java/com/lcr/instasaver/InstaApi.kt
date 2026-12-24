@@ -11,8 +11,8 @@ import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** DASH: 영상/소리가 분리된 고화질 스트림 */
-data class Dash(val videoUrl: String, val audioUrl: String?, val width: Int, val height: Int)
+/** DASH: 영상/소리가 분리된 고화질 스트림. converts = H.264/HEVC 가 아니라서 변환 필요 */
+data class Dash(val videoUrl: String, val audioUrl: String?, val width: Int, val height: Int, val converts: Boolean)
 
 data class MediaItem(
     val type: Type,
@@ -200,11 +200,11 @@ object InstaApi {
         }
         videos.forEach { android.util.Log.i("InstaSaver", "  dash video ${it.w}x${it.h} ${it.bw / 1000}kbps ${it.codecs}") }
         audios.forEach { android.util.Log.i("InstaSaver", "  dash audio ${it.bw / 1000}kbps ${it.codecs}") }
-        // 해상도 최우선 → 같으면 H.264/HEVC(변환 불필요) 우선 → 비트레이트. AV1 은 받은 뒤 H.264 로 변환됨
+        // 해상도 최우선 → 같으면 H.264/HEVC(변환 불필요) 우선 → 비트레이트. AV1/VP9 는 받은 뒤 H.264 로 변환됨
         fun native(r: Rep) = r.codecs.startsWith("avc") || r.codecs.startsWith("hvc") || r.codecs.startsWith("hev")
         val v = videos.maxWithOrNull(compareBy<Rep>({ it.w.toLong() * it.h }, { if (native(it)) 1 else 0 }, { it.bw }))
         val a = audios.maxByOrNull { it.bw }
-        v?.let { Dash(it.url, a?.url, it.w, it.h) }
+        v?.let { Dash(it.url, a?.url, it.w, it.h, !native(it)) }
     } catch (_: Exception) { null }
 
     // ---------- 스토리 ----------

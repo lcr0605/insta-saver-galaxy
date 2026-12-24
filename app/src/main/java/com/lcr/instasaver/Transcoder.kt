@@ -11,22 +11,24 @@ import java.io.File
 import java.nio.ByteBuffer
 
 /**
- * AV1 영상 → H.264(하드웨어 인코더) mp4. 해상도·프레임 타이밍 그대로, 소리는 원본 복사.
- * 갤럭시 갤러리가 AV1 을 재생하지 못해서 필요.
+ * AV1/VP9 영상 → H.264(하드웨어 인코더) mp4. 해상도·프레임 타이밍 그대로, 소리는 원본 복사.
+ * 갤럭시 갤러리가 AV1 을 재생하지 못하고, MediaMuxer 는 VP9 를 mp4 에 담지 못해서 필요.
  */
 object Transcoder {
     private const val TAG = "InstaSaver"
     private const val TIMEOUT_US = 10_000L
 
-    fun isAv1(video: File): Boolean {
+    /** 그대로 mp4 에 담아도 되는 코덱 (H.264/HEVC) 이 아니면 변환 */
+    fun needsTranscode(video: File): Boolean {
         val ex = MediaExtractor()
         return try {
             ex.setDataSource(video.path)
-            (0 until ex.trackCount).any { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_AV1 }
+            (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty() }
+                .any { it.startsWith("video/") && it != MediaFormat.MIMETYPE_VIDEO_AVC && it != MediaFormat.MIMETYPE_VIDEO_HEVC }
         } catch (_: Exception) { false } finally { ex.release() }
     }
 
-    fun transcode(video: File, audio: File?, out: File) {
+    fun transcode(video: File, audio: File?, out: File, onProgress: (Float) -> Unit = {}) {
         val t0 = System.currentTimeMillis()
         val vEx = MediaExtractor().apply { setDataSource(video.path) }
         val vTrack = (0 until vEx.trackCount).first {
@@ -72,6 +74,8 @@ object Transcoder {
             ?: throw IllegalStateException("$inMime 디코더 없음")
         Log.i(TAG, "decoder $decName (후보 $decoders)")
         val dec = MediaCodec.createByCodecName(decName)
+        // 인코더가 밀려도 프레임을 버리지 않게
+        if (android.os.Build.VERSION.SDK_INT >= 31) inFmt.setInteger(MediaFormat.KEY_ALLOW_FRAME_DROP, 0)
         dec.configure(inFmt, surface, null, 0)
         dec.start()
 
@@ -89,6 +93,7 @@ object Transcoder {
         var aOut = -1
         var muxing = false
         var frames = 0
+        var inFrames = 0
 
         try {
             val info = MediaCodec.BufferInfo()
@@ -97,7 +102,7 @@ object Transcoder {
             var decDone = false
             var encDone = false
             while (!encDone) {
-                // 1) 압축된 AV1 샘플 → 디코더
+                // 1) 압축된 원본 샘플 → 디코더
                 if (!inputDone) {
                     val i = dec.dequeueInputBuffer(TIMEOUT_US)
                     if (i >= 0) {
@@ -108,6 +113,7 @@ object Transcoder {
                             inputDone = true
                         } else {
                             dec.queueInputBuffer(i, 0, n, vEx.sampleTime, 0)
+                            inFrames++
                             vEx.advance()
                         }
                     }
@@ -142,6 +148,7 @@ object Transcoder {
                         data.position(eInfo.offset); data.limit(eInfo.offset + eInfo.size)
                         muxer.writeSampleData(vOut, data, eInfo)
                         frames++
+                        if (durUs > 0) onProgress(eInfo.presentationTimeUs.toFloat() / durUs)
                     }
                     enc.releaseOutputBuffer(e, false)
                     if (eInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { encDone = true; break }
@@ -162,7 +169,7 @@ object Transcoder {
                 }
             }
             muxer.stop()
-            Log.i(TAG, "transcoded $frames frames in ${(System.currentTimeMillis() - t0) / 1000}s → ${out.length()} bytes")
+            Log.i(TAG, "transcoded $frames/$inFrames frames in ${(System.currentTimeMillis() - t0) / 1000}s → ${out.length()} bytes")
         } finally {
             try { dec.stop() } catch (_: Exception) {}; dec.release()
             try { enc.stop() } catch (_: Exception) {}; enc.release()

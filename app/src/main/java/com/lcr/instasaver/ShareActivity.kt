@@ -41,6 +41,10 @@ class ShareActivity : Activity() {
     private lateinit var status: View
     private lateinit var statusText: TextView
     private lateinit var progress: ProgressBar
+    private lateinit var dlBox: View
+    private lateinit var dlLabel: TextView
+    private lateinit var dlPercent: TextView
+    private lateinit var dlBar: ProgressBar
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +58,10 @@ class ShareActivity : Activity() {
         status = findViewById(R.id.status)
         statusText = findViewById(R.id.statusText)
         progress = findViewById(R.id.progress)
+        dlBox = findViewById(R.id.dlBox)
+        dlLabel = findViewById(R.id.dlLabel)
+        dlPercent = findViewById(R.id.dlPercent)
+        dlBar = findViewById(R.id.dlBar)
         loginBtn = findViewById(R.id.loginBtn)
         loginBtn.setOnClickListener { startActivityForResult(Intent(this, LoginActivity::class.java), REQ_LOGIN) }
 
@@ -119,10 +127,7 @@ class ShareActivity : Activity() {
         // 영상만 있으면 → 바로 최고화질 다운로드
         if (t.media.all { it.type == MediaItem.Type.VIDEO }) {
             val items = t.media.withIndex().map { it.index to it.value }
-            startDownload(items)
-            val q = t.media.first().let { qualityLabel(it) }
-            Toast.makeText(this, "영상 다운로드 시작 ($q)", Toast.LENGTH_SHORT).show()
-            finish()
+            startDownload(items, "영상 ${qualityLabel(t.media.first())}")
             return
         }
         // 사진(또는 사진+영상) → 선택 목록
@@ -162,9 +167,7 @@ class ShareActivity : Activity() {
         }
         downloadBtn.setOnClickListener {
             val items = selected.sorted().map { it to tweet.media[it] }
-            startDownload(items)
-            Toast.makeText(this, "${items.size}개 다운로드 시작 (최고화질)", Toast.LENGTH_SHORT).show()
-            finish()
+            startDownload(items, "${items.size}개")
         }
         refreshBar()
     }
@@ -176,20 +179,59 @@ class ShareActivity : Activity() {
         downloadBtn.isEnabled = selected.isNotEmpty()
     }
 
-    private fun startDownload(items: List<Pair<Int, MediaItem>>) {
+    /** 시트에 진행률(%)을 띄우고, 끝나면 시트를 닫는다. 먼저 닫아도 다운로드는 계속됨 */
+    private fun startDownload(items: List<Pair<Int, MediaItem>>, what: String) {
+        topBar.visibility = View.GONE
+        grid.visibility = View.GONE
+        status.visibility = View.GONE
+        dlBox.visibility = View.VISIBLE
+        showProgress("$what 다운로드 중", 0)
         val t = tweet
         val app = applicationContext
         // Activity가 닫혀도 계속되도록 별도 스레드 (DownloadManager가 실제 다운로드 담당)
         Thread {
             try {
-                Downloader.enqueue(app, t, items)
+                val started = Downloader.enqueue(app, t, items)
+                main.post { track(started, what) }
             } catch (e: Exception) {
-                main.post { Toast.makeText(app, "다운로드 실패: ${e.message}", Toast.LENGTH_LONG).show() }
+                android.util.Log.w("InstaSaver", "enqueue failed", e)
+                main.post {
+                    if (isDestroyed) Toast.makeText(app, "다운로드 실패: ${e.message}", Toast.LENGTH_LONG).show()
+                    else showMessage("다운로드 실패\n${e.message ?: ""}".trim())
+                }
             }
         }.start()
     }
 
+    private fun track(items: List<Progress.Item>, what: String) {
+        if (isDestroyed || isFinishing) return
+        val ended = items.all { it.state == Progress.State.DONE || it.state == Progress.State.FAILED }
+        if (ended) {
+            val failed = items.filter { it.state == Progress.State.FAILED }
+            if (failed.isEmpty()) {
+                showProgress("저장 완료", 100)
+                main.postDelayed({ finish() }, 500)
+            } else {
+                val head = if (items.size > 1) "${items.size}개 중 ${failed.size}개 실패\n" else ""
+                showMessage(head + failed.first().error.orEmpty())
+            }
+            return
+        }
+        val dm = Progress.manager(this)
+        val pct = (items.map { it.fraction(dm) }.average() * 100).toInt().coerceIn(0, 99)
+        val converting = items.none { it.state == Progress.State.DOWNLOADING }
+        showProgress(if (converting) "$what 변환 중" else "$what 다운로드 중", pct)
+        main.postDelayed({ track(items, what) }, 200)
+    }
+
+    private fun showProgress(label: String, pct: Int) {
+        dlLabel.text = label
+        dlPercent.text = "$pct%"
+        dlBar.progress = pct
+    }
+
     private fun showMessage(msg: String) {
+        dlBox.visibility = View.GONE
         topBar.visibility = View.GONE
         grid.visibility = View.GONE
         status.visibility = View.VISIBLE
