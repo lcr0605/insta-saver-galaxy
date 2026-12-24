@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">인스타 저장</string>
     <string name="share_label">인스타 저장</string>
+    <string name="step1">인스타그램에서 <b>공유</b> 버튼을 누르고</string>
+    <string name="step2">공유 목록에서 <b>인스타 저장</b>을 고르면</string>
+    <string name="step3">영상은 바로, 사진은 골라서 저장돼요</string>
 </resources>

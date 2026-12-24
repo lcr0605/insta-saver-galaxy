@@ -1,0 +1,13 @@
+<resources>
+    <color name="bg">#16181C</color>
+    <color name="surface">#24272C</color>
+    <color name="ink">#F2F4F5</color>
+    <color name="sub">#A6AFB8</color>
+    <color name="handle">#454A51</color>
+    <color name="track">#33373D</color>
+    <color name="accent">#7A3FF2</color>
+    <color name="accent_disabled">#40307A</color>
+    <color name="accent_text">#B79BFF</color>
+    <color name="dim">#8016181C</color>
+    <color name="error">#FF8A80</color>
+</resources>

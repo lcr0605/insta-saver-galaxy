@@ -7,14 +7,14 @@
         android:id="@+id/thumb"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#EFF3F4"
+        android:background="@color/surface"
         android:scaleType="centerCrop" />
 
     <View
         android:id="@+id/dim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#66FFFFFF"
+        android:background="@color/dim"
         android:visibility="gone" />
 
     <TextView
@@ -23,7 +23,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|start"
         android:layout_margin="6dp"
-        android:background="#99000000"
+        android:background="@drawable/badge"
         android:paddingStart="6dp"
         android:paddingTop="2dp"
         android:paddingEnd="6dp"

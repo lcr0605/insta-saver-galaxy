@@ -2,6 +2,12 @@
 
 갤럭시(안드로이드)에서 인스타그램 게시물·릴스·스토리를 **최고화질**로 저장하는 공유 단축 앱. (자매 앱: twitter-saver)
 
+## 다운로드
+**[⬇ InstaSaver.apk 다운로드 (최신 버전)](https://github.com/lcr0605/insta-saver/releases/latest/download/InstaSaver.apk)** · [모든 버전](https://github.com/lcr0605/insta-saver/releases)
+
+비공개 저장소라서 권한이 있는 GitHub 계정으로 로그인한 브라우저에서만 받아집니다.
+받은 파일을 폰에서 열고, 물어보면 "출처를 알 수 없는 앱 설치"를 허용하세요. (Android 8.0 이상)
+
 ## 사용법
 1. 앱을 열어 **인스타그램 로그인** (처음 한 번. 비밀번호는 저장하지 않고 WebView 로그인 쿠키만 폰에 보관)
 2. 인스타 앱에서 게시물 → 공유(종이비행기) → 하단 공유 목록에서 **인스타 저장**

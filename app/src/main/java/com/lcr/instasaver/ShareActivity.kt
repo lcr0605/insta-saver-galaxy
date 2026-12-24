@@ -50,6 +50,15 @@ class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_share)
+        // 시트 내용이 하단 내비게이션 바에 가려지지 않게
+        findViewById<View>(R.id.sheet).let { sheet ->
+            val base = sheet.paddingBottom
+            sheet.setOnApplyWindowInsetsListener { v, insets ->
+                @Suppress("DEPRECATION")
+                v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, base + insets.systemWindowInsetBottom)
+                insets
+            }
+        }
         Session.init(this)
         topBar = findViewById(R.id.topBar)
         title = findViewById(R.id.title)
@@ -253,7 +262,7 @@ class ShareActivity : Activity() {
     private fun showProgress(label: String, pct: Int) {
         dlLabel.text = label
         dlPercent.text = "$pct%"
-        dlBar.progress = pct
+        dlBar.setProgress(pct, true)
     }
 
     private fun showMessage(msg: String) {

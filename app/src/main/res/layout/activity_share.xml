@@ -37,7 +37,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textColor="#0F1419"
+                android:textColor="@color/ink"
                 android:textSize="17sp"
                 android:textStyle="bold" />
 
@@ -49,7 +49,7 @@
                 android:paddingStart="10dp"
                 android:paddingEnd="10dp"
                 android:text="전체"
-                android:textColor="#8B3DFF"
+                android:textColor="@color/accent_text"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
@@ -76,6 +76,7 @@
             android:layout_height="wrap_content"
             android:clipToPadding="false"
             android:horizontalSpacing="4dp"
+            android:listSelector="@android:color/transparent"
             android:numColumns="2"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
@@ -104,7 +105,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="불러오는 중…"
-                android:textColor="#536471"
+                android:textColor="@color/sub"
                 android:textSize="15sp" />
         </LinearLayout>
 
@@ -131,7 +132,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:textColor="#0F1419"
+                    android:textColor="@color/ink"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
@@ -139,7 +140,7 @@
                     android:id="@+id/dlPercent"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:textColor="#8B3DFF"
+                    android:textColor="@color/accent_text"
                     android:textSize="22sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -148,17 +149,18 @@
                 android:id="@+id/dlBar"
                 style="@android:style/Widget.Material.ProgressBar.Horizontal"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:max="100"
-                android:progressTint="#8B3DFF" />
+                android:layout_height="8dp"
+                android:layout_marginTop="12dp"
+                android:minHeight="8dp"
+                android:progressDrawable="@drawable/bar"
+                android:max="100" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="10dp"
                 android:text="창을 닫아도 계속 저장돼요"
-                android:textColor="#536471"
+                android:textColor="@color/sub"
                 android:textSize="13sp" />
         </LinearLayout>
 

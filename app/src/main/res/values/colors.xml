@@ -1,3 +1,13 @@
 <resources>
-    <color name="ic_bg">#8B3DFF</color>
+    <color name="bg">#FFFFFF</color>
+    <color name="surface">#F3F4F6</color>
+    <color name="ink">#14171A</color>
+    <color name="sub">#5B6670</color>
+    <color name="handle">#D5D9DE</color>
+    <color name="track">#E6E8EB</color>
+    <color name="accent">#7A3FF2</color>
+    <color name="accent_disabled">#D3C1FB</color>
+    <color name="accent_text">#6A2FE0</color>
+    <color name="dim">#80FFFFFF</color>
+    <color name="error">#C62828</color>
 </resources>
