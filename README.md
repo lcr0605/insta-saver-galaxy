@@ -1,9 +1,9 @@
-# InstaSaver
+# InstaSaver for Galaxy
 
-An Android share-sheet app that saves Instagram posts, reels, and stories in the **highest quality** available. Built for and tested on a Samsung Galaxy phone.
+A share-sheet app for Samsung Galaxy phones that saves Instagram posts, reels, and stories in the **highest quality** available.
 
 ## Download
-**[⬇ Download InstaSaver.apk (latest)](https://github.com/lcr0605/insta-saver/releases/latest/download/InstaSaver.apk)** · [All releases](https://github.com/lcr0605/insta-saver/releases)
+**[⬇ Download InstaSaver.apk (latest)](https://github.com/lcr0605/insta-saver-galaxy/releases/latest/download/InstaSaver.apk)** · [All releases](https://github.com/lcr0605/insta-saver-galaxy/releases)
 
 Open the downloaded file on your phone and allow "Install unknown apps" if prompted. (Android 8.0+)
 
