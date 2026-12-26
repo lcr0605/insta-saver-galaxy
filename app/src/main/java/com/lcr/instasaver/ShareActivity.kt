@@ -73,7 +73,7 @@ class ShareActivity : Activity() {
         dlPercent = findViewById(R.id.dlPercent)
         dlBar = findViewById(R.id.dlBar)
         loginBtn = findViewById(R.id.loginBtn)
-        loginBtn.setOnClickListener { startActivityForResult(Intent(this, LoginActivity::class.java), REQ_LOGIN) }
+        loginBtn.setOnClickListener { startActivityForResult(Intent(this, LoginActivity::class.java).putExtra("verify", verifying), REQ_LOGIN) }
 
         // 시트 바깥 탭하면 닫기
         findViewById<View>(R.id.root).setOnClickListener { finish() }
@@ -101,7 +101,6 @@ class ShareActivity : Activity() {
             showMessage("인스타그램 링크를 찾지 못했어요")
             return
         }
-        if (!Session.isLoggedIn()) { showLogin(); return }
         loginBtn.visibility = View.GONE
         status.visibility = View.VISIBLE
         progress.visibility = View.VISIBLE
@@ -112,15 +111,20 @@ class ShareActivity : Activity() {
                 val t = InstaApi.fetch(app, target)
                 main.post { onLoaded(t) }
             } catch (e: LoginRequiredException) {
-                main.post { showLogin("로그인이 만료됐어요. 다시 로그인해 주세요") }
+                main.post { showLogin(if (Session.isLoggedIn()) "로그인이 만료됐어요. 다시 로그인해 주세요" else "계정 없이는 볼 수 없는 게시물이에요. 로그인이 필요해요") }
+            } catch (e: BlockedException) {
+                main.post { showLogin(e.message.orEmpty(), e.verify) }
             } catch (e: Exception) {
                 main.post { showMessage("불러오기 실패\n${e.message ?: ""}".trim()) }
             }
         }
     }
 
-    private fun showLogin(msg: String = "처음 한 번 인스타그램 로그인이 필요해요") {
+    private var verifying = false
+    private fun showLogin(msg: String, verify: Boolean = false) {
         showMessage(msg)
+        verifying = verify
+        loginBtn.text = if (verify) "인스타그램에서 본인 확인" else "인스타그램 로그인"
         loginBtn.visibility = View.VISIBLE
     }
 
@@ -138,8 +142,8 @@ class ShareActivity : Activity() {
             finish()
             return
         }
-        // 영상만 있으면 → 바로 최고화질 다운로드
-        if (t.media.all { it.type == MediaItem.Type.VIDEO }) {
+        // 영상만 있으면 → 바로 최고화질 다운로드 (스토리가 여러 개면 목록에서 고르기)
+        if (!(t.choose && t.media.size > 1) && t.media.all { it.type == MediaItem.Type.VIDEO }) {
             val items = t.media.withIndex().map { it.index to it.value }
             startDownload(items, "영상 ${qualityLabel(t.media.first())}")
             return

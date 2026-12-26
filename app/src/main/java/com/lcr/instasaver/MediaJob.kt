@@ -24,7 +24,7 @@ class MediaJob : JobService() {
         val x = params.extras
         Thread {
             var ok = false
-            try { run(x); ok = true; Progress.done(x.getLong("id1")) }
+            try { synchronized(LOCK) { run(x) }; ok = true; Progress.done(x.getLong("id1")) }
             catch (e: Exception) {
                 Log.w(TAG, "media job failed", e)
                 Progress.failed(x.getLong("id1"), "영상 처리 실패: ${e.message}")
@@ -63,6 +63,8 @@ class MediaJob : JobService() {
 
     companion object {
         private const val TAG = "InstaSaver"
+        /** 여러 영상을 한꺼번에 변환하면 하드웨어 코덱이 모자라 실패할 수 있어 하나씩 처리 */
+        private val LOCK = Any()
 
         fun schedule(ctx: Context, video: String, audio: String, name: String, id1: Long, id2: Long) {
             val extras = PersistableBundle().apply {

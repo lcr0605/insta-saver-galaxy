@@ -10,6 +10,7 @@ import android.widget.Toast
 
 class LoginActivity : Activity() {
     private var done = false
+    private var verify = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,16 +27,23 @@ class LoginActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) = check()
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = check()
         }
-        web.loadUrl("https://www.instagram.com/accounts/login/")
+        // 본인 확인: 저장된 로그인 그대로 인스타를 열어 사용자가 직접 확인을 마친다 (뒤로 가면 끝)
+        verify = intent.getBooleanExtra("verify", false)
+        web.loadUrl(if (verify) "https://www.instagram.com/challenge/?next=/" else "https://www.instagram.com/accounts/login/")
     }
 
     private fun check() {
-        if (done || !Session.isLoggedIn()) return
+        if (verify || done || !Session.isLoggedIn()) return
         done = true
         CookieManager.getInstance().flush()
         Session.init(this); Session.backup()
         Toast.makeText(this, "로그인 완료", Toast.LENGTH_SHORT).show()
         setResult(RESULT_OK)
         finish()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (verify) { CookieManager.getInstance().flush(); Session.backup() }
     }
 }

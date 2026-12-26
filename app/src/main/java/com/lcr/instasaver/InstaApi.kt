@@ -23,6 +23,8 @@ data class MediaItem(
     val height: Int,
     /** 영상인데 DASH 쪽이 더 고화질이면 non-null → 영상+소리 받아서 합침 */
     val dash: Dash? = null,
+    /** 파일명용 식별자를 항목마다 따로 쓸 때 (스토리: story_번호) */
+    val name: String? = null,
 ) {
     enum class Type { PHOTO, VIDEO }
 
@@ -31,10 +33,13 @@ data class MediaItem(
     val bestHeight get() = dash?.height ?: height
 }
 
-/** id = 파일명용 식별자(shortcode 또는 story_pk) */
-data class Post(val id: String, val user: String, val media: List<MediaItem>)
+/** id = 파일명용 식별자(shortcode 또는 story_pk) / choose = 영상만 있어도 바로 받지 않고 목록에서 고르게 */
+data class Post(val id: String, val user: String, val media: List<MediaItem>, val choose: Boolean = false)
 
 class LoginRequiredException : IOException("로그인이 필요해요")
+
+/** 인스타가 요청을 막음 → 더 보내지 않고 바로 멈춘다 */
+class BlockedException(msg: String, val verify: Boolean = false) : IOException(msg)
 
 sealed class Target {
     data class PostCode(val shortcode: String) : Target()
@@ -64,7 +69,8 @@ object InstaApi {
     }
 
     fun fetch(ctx: Context, target: Target): Post {
-        if (!Session.isLoggedIn()) throw LoginRequiredException()
+        Guard.reset()
+        if ((target is Target.Story || target is Target.Highlight) && !Session.isLoggedIn()) throw LoginRequiredException()
         return when (target) {
             is Target.PostCode -> fetchPost(ctx, target.shortcode)
             is Target.Story -> fetchStory(ctx, target)
@@ -80,32 +86,92 @@ object InstaApi {
 
     // ---------- 게시물 / 릴스 ----------
     /**
-     * 인스타는 요청 방식(앱/웹)에 따라 주는 화질이 다르다 (웹은 720 제한인 경우가 많음).
-     * 앱 방식과 웹 방식 둘 다 받아서 미디어마다 더 높은 화질을 고른다.
+     * 영상은 안드로이드 앱 방식 한 번이면 최고화질이 온다 (iOS 방식과 같고, 웹은 720 제한).
+     * 사진은 웹 방식이 압축이 적어서, 압축된 사진이 있을 때만 웹으로 한 번 더 조회한다.
      */
     private fun fetchPost(ctx: Context, shortcode: String): Post {
-        val mediaId = shortcodeToId(shortcode)
-        val url = "$BASE/api/v1/media/$mediaId/info/"
-        val results = mutableListOf<Post>()
-        var lastErr: Exception? = null
-        for (modes in listOf(listOf(Mode.IOS), listOf(Mode.APP), listOf(Mode.WEB, Mode.WEB_DESKTOP))) {
-            try {
-                val root = getJson(ctx, url, modes)
-                val item = root.optJSONArray("items")?.optJSONObject(0) ?: continue
-                val user = item.optJSONObject("user")?.optString("username").orEmpty().ifEmpty { "instagram" }
-                results += Post(shortcode, user, itemMedia(item))
-            } catch (e: Exception) { lastErr = e }
-        }
-        if (results.isEmpty()) throw lastErr ?: IOException("게시물을 찾지 못했어요")
-        return mergeBest(results)
+        // 공개 게시물은 계정 없이 받는다 (화질은 같다). 비공개 등 안 되는 것만 계정으로
+        fetchPublic(shortcode)?.let { return it }
+        if (!Session.isLoggedIn()) throw LoginRequiredException()
+        return fetchMedia(ctx, shortcodeToId(shortcode), shortcode)
     }
 
-    /** 같은 게시물의 여러 응답 → 미디어별로 해상도 높은 쪽 (같으면 먼저 온 앱 방식) */
+    private val JSON_SCRIPT = Regex("""<script type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+
+    /** 로그인 없이 볼 수 있는 게시물 페이지에서 미디어 정보를 읽는다. 쿠키를 보내지 않는다. 못 받으면 null */
+    private fun fetchPublic(shortcode: String): Post? {
+        repeat(3) { n ->
+            Guard.pace()
+            try {
+                val c = URL("$BASE/p/$shortcode/").openConnection() as HttpURLConnection
+                c.instanceFollowRedirects = false
+                c.connectTimeout = 10000; c.readTimeout = 20000
+                c.setRequestProperty("User-Agent", DESKTOP_UA)
+                c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                c.setRequestProperty("Accept-Language", "ko-KR,ko;q=0.9")
+                c.setRequestProperty("Sec-Fetch-Mode", "navigate")
+                c.setRequestProperty("Sec-Fetch-Dest", "document")
+                c.setRequestProperty("Sec-Fetch-Site", "none")
+                val code: Int
+                val html: String
+                try {
+                    code = c.responseCode
+                    html = if (code == 200) c.inputStream.bufferedReader().use { it.readText() } else ""
+                } finally { c.disconnect() }
+                val item = JSON_SCRIPT.findAll(html).map { it.groupValues[1] }.filter { "xig_polaris_media" in it }
+                    .firstNotNullOfOrNull { findKey(JSONObject(it), "if_not_gated_logged_out") }
+                android.util.Log.i("InstaSaver", "[PUBLIC] $shortcode -> $code ${html.length}자 ${if (item != null) "찾음" else "없음"} (${n + 1}번째)")
+                if (item != null) {
+                    val media = itemMedia(item)
+                    if (media.isNotEmpty()) return mergeBest(listOf(Post(shortcode, item.optJSONObject("user")?.optString("username").orEmpty().ifEmpty { "instagram" }, media)))
+                }
+                if (code != 200) return null // 로그인 페이지로 돌리거나 막음 → 더 두드리지 않는다
+            } catch (e: Exception) { android.util.Log.w("InstaSaver", "public failed: ${e.message}") }
+        }
+        return null
+    }
+
+    private fun findKey(o: Any?, key: String): JSONObject? {
+        when (o) {
+            is JSONObject -> {
+                o.optJSONObject(key)?.let { return it }
+                for (k in o.keys()) findKey(o.opt(k), key)?.let { return it }
+            }
+            is JSONArray -> for (i in 0 until o.length()) findKey(o.opt(i), key)?.let { return it }
+        }
+        return null
+    }
+
+    /** 숫자 media id 로 조회 (게시물·릴스·스토리 공통). name = 파일명용 식별자 */
+    private fun fetchMedia(ctx: Context, mediaId: String, name: String): Post {
+        val url = "$BASE/api/v1/media/$mediaId/info/"
+        fun load(mode: Mode): Post? {
+            val item = getJson(ctx, url, mode).optJSONArray("items")?.optJSONObject(0) ?: return null
+            val user = item.optJSONObject("user")?.optString("username").orEmpty().ifEmpty { "instagram" }
+            return Post(name, user, itemMedia(item))
+        }
+        val app = load(Mode.APP) ?: throw IOException("게시물을 찾지 못했어요")
+        if (app.media.none { it.type == MediaItem.Type.PHOTO && photoQuality(it) != Int.MAX_VALUE }) return mergeBest(listOf(app))
+        val web = try { load(Mode.WEB) } catch (e: Exception) { null } // 실패하면 앱 방식 사진 그대로
+        return mergeBest(listOfNotNull(app, web))
+    }
+
+    /**
+     * 사진 주소의 se 값 = 추가 압축 단계 (se=7 < se=8 < 없음 순으로 화질이 좋음).
+     * 같은 해상도라도 앱 방식 응답은 se 가 붙어 더 압축된 파일이 온다. (HEAD 크기는 실제와 달라서 비교에 못 씀)
+     */
+    private fun photoQuality(m: MediaItem): Int =
+        if (m.type != MediaItem.Type.PHOTO) 0
+        else Regex("""[?&]se=(-?\d+)""").find(m.url)?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
+
+    private val BEST = compareBy<MediaItem>({ it.bestWidth.toLong() * it.bestHeight }, { photoQuality(it) })
+
+    /** 같은 게시물의 여러 응답 → 미디어별로 해상도 높은 쪽 → 사진은 압축 적은 쪽 (같으면 먼저 온 앱 방식) */
     private fun mergeBest(posts: List<Post>): Post {
         val base = posts.maxByOrNull { it.media.size }!!
         val media = base.media.indices.map { i ->
             posts.mapNotNull { it.media.getOrNull(i) }.filter { it.type == base.media[i].type }
-                .maxWithOrNull(compareBy { it.bestWidth.toLong() * it.bestHeight }) ?: base.media[i]
+                .maxWithOrNull(BEST) ?: base.media[i]
         }
         media.forEachIndexed { i, m -> android.util.Log.i("InstaSaver", "item $i: ${m.type} ${m.bestWidth}x${m.bestHeight}${if (m.dash != null) " (DASH)" else ""}") }
         return base.copy(media = media)
@@ -128,15 +194,18 @@ object InstaApi {
         if (m.optInt("media_type") == 2 || (videos != null && videos.length() > 0)) {
             (0 until (videos?.length() ?: 0)).forEach { val o = videos!!.getJSONObject(it); android.util.Log.i("InstaSaver", "  mp4 ${o.optInt("width")}x${o.optInt("height")} type=${o.optInt("type")}") }
             val bestVid = maxBy(videos ?: JSONArray()) ?: return null
-            val w = bestVid.optInt("width"); val h = bestVid.optInt("height")
-            val dash = m.optString("video_dash_manifest").takeIf { it.isNotBlank() }?.let { parseDash(it) }
+            val dash = m.optString("video_dash_manifest").takeIf { it.isNotBlank() && it != "null" }?.let { parseDash(it) }
+            // 공개 페이지는 mp4 크기를 안 알려준다 → DASH 가 없을 때만 원본 크기로 표시
+            val w = bestVid.optInt("width").let { if (it == 0 && dash == null) m.optInt("original_width") else it }
+            val h = bestVid.optInt("height").let { if (it == 0 && dash == null) m.optInt("original_height") else it }
             // DASH 해상도가 같거나 더 높으면 후보로 유지 → 같을 땐 다운로드 직전에 파일 크기(비트레이트)로 최종 결정
             val useDash = dash != null && dash.width.toLong() * dash.height >= w.toLong() * h
             android.util.Log.i("InstaSaver", "video: progressive ${w}x$h, dash=${dash?.let { "${it.width}x${it.height} audio=${it.audioUrl != null}" } ?: "none(manifest ${m.has("video_dash_manifest")})"} → ${if (useDash) "DASH 후보" else "progressive"}")
             return MediaItem(MediaItem.Type.VIDEO, bestVid.optString("url"), thumb, w, h, if (useDash) dash else null)
         }
         bestImg ?: return null
-        return MediaItem(MediaItem.Type.PHOTO, bestImg.optString("url"), thumb, bestImg.optInt("width"), bestImg.optInt("height"))
+        return MediaItem(MediaItem.Type.PHOTO, bestImg.optString("url"), thumb,
+            bestImg.optInt("width").let { if (it == 0) m.optInt("original_width") else it }, bestImg.optInt("height").let { if (it == 0) m.optInt("original_height") else it })
     }
 
     /** 가장 큰 해상도(가로×세로) 항목 */
@@ -151,6 +220,8 @@ object InstaApi {
         return best
     }
 
+    private val THUMB_SIZE = Regex("""[?&]stp=[^&]*_[ps](\d+)x\d+""")
+
     /** 썸네일: 가로 320 이상 중 가장 작은 것 */
     private fun thumbOf(arr: JSONArray): String? {
         var best: JSONObject? = null
@@ -159,6 +230,9 @@ object InstaApi {
             val w = o.optInt("width")
             if (w >= 320 && (best == null || w < best.optInt("width"))) best = o
         }
+        // 크기를 안 알려주는 응답: 주소에 적힌 축소 크기(p640x640 등)로 고른다
+        if (best == null) return (0 until arr.length()).map { arr.getJSONObject(it).optString("url") }
+            .mapNotNull { u -> THUMB_SIZE.find(u)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it >= 320 }?.let { it to u } }.minByOrNull { it.first }?.second
         return best?.optString("url")
     }
 
@@ -208,26 +282,69 @@ object InstaApi {
     } catch (_: Exception) { null }
 
     // ---------- 스토리 ----------
+    /**
+     * 스토리 링크 → 그 계정의 현재 스토리 전체 (목록에서 고르도록).
+     * 목록을 못 받으면 링크의 스토리 하나만 (스토리 번호 = media id).
+     * (web_profile_info 는 인스타가 429 로 막는 일이 잦아서 쓰지 않음)
+     */
     private fun fetchStory(ctx: Context, t: Target.Story): Post {
-        val prof = getJson(ctx, "$BASE/api/v1/users/web_profile_info/?username=${t.user}")
-        val userId = prof.optJSONObject("data")?.optJSONObject("user")?.optString("id")
-            ?: throw IOException("계정을 찾지 못했어요")
-        val items = reelItems(getJson(ctx, "$BASE/api/v1/feed/reels_media/?reel_ids=$userId"), userId)
-        val item = items.firstOrNull { it.optString("pk") == t.storyPk || it.optString("id").startsWith(t.storyPk) }
-            ?: throw IOException("스토리가 만료됐거나 볼 수 없어요")
-        return Post("story_${t.storyPk}", t.user, listOfNotNull(single(item)))
+        try {
+            // 한 번 찾은 계정 번호는 기억해 두고 다시 묻지 않는다
+            val ids = ctx.getSharedPreferences("user_ids", Context.MODE_PRIVATE)
+            val key = t.user.lowercase()
+            val userId = ids.getString(key, null) ?: getJson(ctx, "$BASE/api/v1/users/${t.user}/usernameinfo/", Mode.APP)
+                .optJSONObject("user")?.let { u -> u.optString("pk_id").ifEmpty { u.optString("pk") } }.orEmpty()
+                .also { if (it.isNotEmpty()) ids.edit().putString(key, it).apply() }
+            if (userId.isNotEmpty()) {
+                val all = fetchReel(ctx, userId)
+                if (all.isNotEmpty()) return Post("story", t.user, all.map { it.second }, choose = true)
+            }
+        } catch (e: BlockedException) { throw e }
+        catch (e: LoginRequiredException) { throw e }
+        catch (e: Exception) { android.util.Log.w("InstaSaver", "story list failed: ${e.message}") }
+        val p = try { fetchMedia(ctx, t.storyPk, "story_${t.storyPk}") }
+            catch (e: LoginRequiredException) { throw e }
+            catch (e: BlockedException) { throw e }
+            catch (e: Exception) { throw IOException("스토리가 만료됐거나 볼 수 없어요") }
+        if (p.media.isEmpty()) throw IOException("스토리가 만료됐거나 볼 수 없어요")
+        return p
     }
 
     private fun fetchHighlight(ctx: Context, t: Target.Highlight): Post {
-        val reelId = "highlight:${t.highlightId}"
-        val root = getJson(ctx, "$BASE/api/v1/feed/reels_media/?reel_ids=$reelId")
-        val items = reelItems(root, reelId)
-        val user = items.firstOrNull()?.optJSONObject("user")?.optString("username").orEmpty().ifEmpty { "instagram" }
-        val chosen = t.mediaPk?.let { pk -> items.filter { it.optString("pk") == pk || it.optString("id").startsWith(pk) } }
-            ?.takeIf { it.isNotEmpty() } ?: items
-        val id = if (chosen.size == 1) "story_${chosen[0].optString("pk")}" else "highlight_${t.highlightId}"
-        return Post(id, user, chosen.mapNotNull { single(it) })
+        val all = fetchReel(ctx, "highlight:${t.highlightId}")
+        val chosen = t.mediaPk?.let { pk -> all.filter { it.first == pk } }?.takeIf { it.isNotEmpty() } ?: all
+        return Post("highlight_${t.highlightId}", reelUser, chosen.map { it.second }, choose = true)
     }
+
+    /** 마지막으로 조회한 스토리 묶음의 계정 이름 (하이라이트 링크에는 아이디가 없어서) */
+    @Volatile private var reelUser = "instagram"
+
+    /**
+     * 스토리 목록은 앱 방식으로만 받아져서 사진이 더 압축돼 있다 → 받기 직전에 웹 방식으로 다시 조회해 원본에 가까운 주소로.
+     * 실패하면 목록에서 받은 주소 그대로.
+     */
+    fun bestStoryPhoto(ctx: Context, m: MediaItem): String {
+        val pk = m.name?.removePrefix("story_") ?: return m.url
+        if (m.type != MediaItem.Type.PHOTO || photoQuality(m) == Int.MAX_VALUE) return m.url
+        return try {
+            val web = getJson(ctx, "$BASE/api/v1/media/$pk/info/", Mode.WEB)
+                .optJSONArray("items")?.optJSONObject(0)?.let { single(it) }
+            val best = listOfNotNull(m, web).filter { it.type == m.type }.maxWithOrNull(BEST) ?: m
+            android.util.Log.i("InstaSaver", "story photo $pk: ${if (best === m) "앱 방식" else "웹 방식(압축 적음)"}")
+            best.url
+        } catch (e: Exception) { m.url }
+    }
+
+    /** 스토리 묶음 전체 → (번호, 미디어) */
+    private fun fetchReel(ctx: Context, reelId: String): List<Pair<String, MediaItem>> =
+        reelItems(getJson(ctx, "$BASE/api/v1/feed/reels_media/?reel_ids=$reelId", Mode.APP), reelId).mapNotNull { it ->
+            val pk = it.optString("pk").ifEmpty { it.optString("id").substringBefore('_') }
+            it.optJSONObject("user")?.optString("username")?.takeIf { n -> n.isNotEmpty() }?.let { n -> reelUser = n }
+            single(it)?.let { m ->
+                android.util.Log.i("InstaSaver", "story $pk: ${m.type} ${m.bestWidth}x${m.bestHeight}")
+                pk to m.copy(name = "story_$pk")
+            }
+        }
 
     /** reels_media 응답은 {"reels":{id:{items}}} 또는 {"reels_media":[{items}]} */
     private fun reelItems(root: JSONObject, key: String): List<JSONObject> {
@@ -253,24 +370,21 @@ object InstaApi {
         return n.toString()
     }
 
-    /** 요청 방식: 웹(모바일 UA) → 웹(PC UA) → 앱(i.instagram.com) 순서로 시도 */
-    private enum class Mode { WEB, WEB_DESKTOP, APP, IOS }
+    /** 요청 방식: 웹 / 안드로이드 앱(이 폰과 같은 기종) */
+    private enum class Mode { WEB, APP }
 
     private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private const val APP_UA = "Instagram 361.0.0.46.88 Android (34/14; 600dpi; 1440x3088; samsung; SM-S908N; b0q; qcom; ko_KR; 674675155)"
     private const val APP_ID_ANDROID = "567067343352427"
-    private const val IOS_UA = "Instagram 361.0.0.35.82 (iPhone16,2; iOS 18_2; ko_KR; ko; scale=3.00; 1290x2796; 674117118) AppleWebKit/420+"
-    private const val APP_ID_IOS = "124024574287414"
-
     private fun open(ctx: Context, url: String, mode: Mode = Mode.WEB): HttpURLConnection {
-        val u = if (mode == Mode.APP || mode == Mode.IOS) url.replace("https://www.instagram.com/api/", "https://i.instagram.com/api/") else url
+        val u = if (mode == Mode.APP) url.replace("https://www.instagram.com/api/", "https://i.instagram.com/api/") else url
         val c = URL(u).openConnection() as HttpURLConnection
         c.setRequestProperty("Cookie", Session.cookies())
         c.setRequestProperty("X-CSRFToken", Session.csrf())
         c.setRequestProperty("Accept-Language", "ko-KR,ko;q=0.9")
         when (mode) {
-            Mode.WEB, Mode.WEB_DESKTOP -> {
-                c.setRequestProperty("User-Agent", if (mode == Mode.WEB) Session.userAgent(ctx) else DESKTOP_UA)
+            Mode.WEB -> {
+                c.setRequestProperty("User-Agent", Session.userAgent(ctx))
                 c.setRequestProperty("X-IG-App-ID", WEB_APP_ID)
                 c.setRequestProperty("X-Requested-With", "XMLHttpRequest")
                 c.setRequestProperty("X-ASBD-ID", "129477")
@@ -281,10 +395,10 @@ object InstaApi {
                 c.setRequestProperty("Sec-Fetch-Mode", "cors")
                 c.setRequestProperty("Sec-Fetch-Dest", "empty")
             }
-            Mode.APP, Mode.IOS -> {
+            Mode.APP -> {
                 val (uuid, androidId) = Session.deviceIds()
-                c.setRequestProperty("User-Agent", if (mode == Mode.IOS) IOS_UA else APP_UA)
-                c.setRequestProperty("X-IG-App-ID", if (mode == Mode.IOS) APP_ID_IOS else APP_ID_ANDROID)
+                c.setRequestProperty("User-Agent", APP_UA)
+                c.setRequestProperty("X-IG-App-ID", APP_ID_ANDROID)
                 Session.appAuthorization()?.let { c.setRequestProperty("Authorization", it) }
                 c.setRequestProperty("IG-U-DS-USER-ID", Session.dsUserId())
                 c.setRequestProperty("IG-INTENDED-USER-ID", Session.dsUserId())
@@ -305,22 +419,10 @@ object InstaApi {
         return c
     }
 
-    private fun getJson(ctx: Context, url: String, modes: List<Mode> = Mode.values().toList()): JSONObject {
-        var last: Exception = IOException("응답 없음")
-        var loginFails = 0
-        for (mode in modes) {
-            try {
-                return getJsonOnce(ctx, url, mode)
-            } catch (e: LoginRequiredException) {
-                loginFails++; last = e
-            } catch (e: Exception) {
-                last = e
-            }
-        }
-        throw if (loginFails == modes.size) LoginRequiredException() else last
-    }
-
-    private fun getJsonOnce(ctx: Context, url: String, mode: Mode): JSONObject {
+    /** 요청은 한 번만. 실패해도 다른 방식으로 바꿔 가며 다시 두드리지 않는다 */
+    private fun getJson(ctx: Context, url: String, mode: Mode): JSONObject {
+        Guard.check()
+        Guard.pace()
         val c = open(ctx, url, mode)
         c.instanceFollowRedirects = false
         try {
@@ -329,10 +431,8 @@ object InstaApi {
             Session.applySetCookies(c.headerFields["Set-Cookie"] ?: c.headerFields["set-cookie"])
             val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
             android.util.Log.i("InstaSaver", "[$mode] ${url.substringBefore('?').substringAfter("/api/v1/")} -> $code ${if (loc.isNotEmpty()) "loc=$loc " else ""}${body.take(120).replace('\n', ' ')}")
-            if (code == 401 || loc.contains("accounts/login")) throw LoginRequiredException()
-            if (code in 300..399) throw IOException("HTTP $code")
+            Guard.inspect(code, loc, body)
             val json = try { JSONObject(body) } catch (_: Exception) { throw IOException("JSON 아님 (HTTP $code)") }
-            if (json.optBoolean("require_login") || json.optString("message") == "login_required") throw LoginRequiredException()
             if (code !in 200..299) throw IOException(json.optString("message").ifEmpty { "HTTP $code" })
             return json
         } finally { c.disconnect() }
@@ -341,7 +441,9 @@ object InstaApi {
     private fun resolveRedirect(ctx: Context, url: String): String {
         var u = url
         repeat(5) {
-            val c = open(ctx, u)
+            val c = URL(u).openConnection() as HttpURLConnection // 계정 없이
+            c.setRequestProperty("User-Agent", Session.userAgent(ctx))
+            c.connectTimeout = 10000; c.readTimeout = 15000
             c.instanceFollowRedirects = false
             c.requestMethod = "GET"
             val loc = try { if (c.responseCode in 300..399) c.getHeaderField("Location") else null } finally { c.disconnect() }

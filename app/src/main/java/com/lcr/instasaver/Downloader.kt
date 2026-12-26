@@ -19,7 +19,7 @@ object Downloader {
         for ((index, item) in items) {
             val isVideo = item.type == MediaItem.Type.VIDEO
             val ext = InstaApi.extOf(item.url, isVideo)
-            val base = if (multi) "${post.user}_${post.id}_${index + 1}" else "${post.user}_${post.id}"
+            val base = if (item.name != null) "${post.user}_${item.name}" else if (multi) "${post.user}_${post.id}_${index + 1}" else "${post.user}_${post.id}"
             val name = "$base.$ext"
             val dash = item.dash?.let { d -> if (preferDash(ctx, item, d)) d else null }
             if (isVideo && dash != null) {
@@ -34,7 +34,7 @@ object Downloader {
                     isVideo -> "video/mp4"; ext == "png" -> "image/png"; ext == "webp" -> "image/webp"
                     ext == "heic" -> "image/heic"; else -> "image/jpeg"
                 }
-                val id = dm.enqueue(req(ctx, item.url, dir, name, mime))
+                val id = dm.enqueue(req(ctx, InstaApi.bestStoryPhoto(ctx, item), dir, name, mime))
                 Jobs.putSingle(ctx, id, name, isVideo, mime)
                 started += Progress.add(listOf(id), false)
             }
